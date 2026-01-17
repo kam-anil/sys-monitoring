@@ -1,0 +1,660 @@
+================================================================================
+SYSTEM PERFORMANCE MONITORING SCRIPT - DOCUMENTATION
+================================================================================
+
+TABLE OF CONTENTS
+-----------------
+1. Overview
+2. Script Structure
+3. Variables and Configuration
+4. Functions Breakdown
+5. Main Execution Flow
+6. Metrics Collected
+7. Usage Examples
+8. Troubleshooting
+
+================================================================================
+1. OVERVIEW
+================================================================================
+
+This bash script monitors system performance metrics from both local and remote
+systems. It connects via SSH to remote hosts and gathers comprehensive
+performance data including CPU, memory, disk, network, and process information.
+
+File: system_performance.sh
+Language: Bash
+Requirements: SSH access for remote monitoring, standard Linux utilities
+
+================================================================================
+2. SCRIPT STRUCTURE
+================================================================================
+
+The script is organized into the following sections:
+
+    ┌─────────────────────────────────────┐
+    │  Shebang & Header Comments          │
+    ├─────────────────────────────────────┤
+    │  Color Variable Definitions         │
+    ├─────────────────────────────────────┤
+    │  gather_metrics() Function          │
+    ├─────────────────────────────────────┤
+    │  main() Function                    │
+    ├─────────────────────────────────────┤
+    │  Script Execution                   │
+    └─────────────────────────────────────┘
+
+================================================================================
+3. VARIABLES AND CONFIGURATION
+================================================================================
+
+3.1 SHEBANG LINE
+----------------
+    #!/bin/bash
+
+Purpose: Specifies that the script should be executed using the Bash shell.
+Location: First line of the script
+
+
+3.2 COLOR VARIABLES
+-------------------
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[1;33m'
+    BLUE='\033[0;34m'
+    NC='\033[0m'
+
+Purpose: ANSI escape codes for colored terminal output
+- RED: Error messages
+- GREEN: Success messages and headers
+- YELLOW: Information messages
+- BLUE: Section dividers
+- NC (No Color): Resets color to default
+
+
+3.3 HOSTS FILE VARIABLE
+------------------------
+    HOSTS_FILE="$HOME/remote_hosts.txt"
+
+Purpose: Path to the file containing remote host addresses
+Format: One host per line (user@hostname or user@IP)
+
+================================================================================
+4. FUNCTIONS BREAKDOWN
+================================================================================
+
+4.1 gather_metrics() FUNCTION
+------------------------------
+
+Function Signature:
+    gather_metrics() {
+        local hostname=$1
+        local is_remote=$2
+        ...
+    }
+
+Parameters:
+    $1 (hostname) - The hostname or IP address to monitor
+    $2 (is_remote) - Boolean flag: "true" for remote, "false" for local
+
+Purpose: Collects performance metrics from a system
+
+Flow:
+    1. Print header with system name
+    2. Check if remote or local
+    3. Execute metric collection commands
+    4. Display results
+
+
+4.1.1 REMOTE EXECUTION BLOCK
+-----------------------------
+
+    ssh -o ConnectTimeout=10 -o BatchMode=yes "$hostname" 'bash -s' << 'ENDSSH'
+
+Breakdown:
+- ssh: Secure shell command to connect to remote system
+- -o ConnectTimeout=10: Timeout after 10 seconds if connection fails
+- -o BatchMode=yes: Disable password prompts (requires SSH keys)
+- "$hostname": Variable containing the target system
+- 'bash -s': Execute bash with script from stdin
+- << 'ENDSSH': Here-document delimiter (sends script to remote system)
+
+The commands between << 'ENDSSH' and ENDSSH are executed on the REMOTE system.
+
+
+4.1.2 TIMESTAMP COLLECTION
+---------------------------
+
+    echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+
+Purpose: Records when metrics were collected
+Format: YYYY-MM-DD HH:MM:SS (e.g., 2026-01-17 14:30:45)
+
+
+4.1.3 UPTIME METRICS
+--------------------
+
+    echo "--- UPTIME ---"
+    uptime
+
+Output Example:
+    14:30:45 up 5 days, 3:22, 2 users, load average: 0.52, 0.58, 0.63
+
+Information Provided:
+- Current time
+- How long system has been running
+- Number of logged-in users
+- Load averages (1, 5, and 15 minutes)
+
+
+4.1.4 CPU INFORMATION
+---------------------
+
+    echo "CPU Model: $(grep -m1 'model name' /proc/cpuinfo | cut -d':' -f2 | xargs)"
+    echo "CPU Cores: $(nproc)"
+    echo "CPU Usage: $(top -bn1 | grep "Cpu(s)" | awk '{print $2}' | cut -d'%' -f1)%"
+
+Breakdown:
+
+A) CPU Model:
+   - grep -m1 'model name' /proc/cpuinfo: Finds first CPU model line
+   - cut -d':' -f2: Extracts text after the colon
+   - xargs: Trims whitespace
+
+B) CPU Cores:
+   - nproc: Returns number of processing units available
+
+C) CPU Usage:
+   - top -bn1: Run top in batch mode for 1 iteration
+   - grep "Cpu(s)": Find the CPU usage line
+   - awk '{print $2}': Extract the second field (user CPU %)
+   - cut -d'%' -f1: Remove the % symbol
+
+
+4.1.5 MEMORY USAGE
+------------------
+
+    echo "--- MEMORY USAGE ---"
+    free -h | grep -E 'Mem|Swap'
+    echo "Memory Usage %: $(free | grep Mem | awk '{printf("%.2f%%", $3/$2 * 100.0)}')"
+
+Breakdown:
+
+A) Memory Summary:
+   - free -h: Display memory in human-readable format (GB, MB)
+   - grep -E 'Mem|Swap': Show only memory and swap lines
+
+B) Memory Percentage:
+   - free: Get memory stats in bytes
+   - grep Mem: Extract memory line
+   - awk '{printf("%.2f%%", $3/$2 * 100.0)}': Calculate used/total * 100
+     $3 = used memory
+     $2 = total memory
+     %.2f = format with 2 decimal places
+
+
+4.1.6 DISK USAGE
+----------------
+
+    echo "--- DISK USAGE ---"
+    df -h | grep -vE '^Filesystem|tmpfs|cdrom|loop'
+
+Breakdown:
+- df -h: Display disk space in human-readable format
+- grep -vE: Exclude lines matching patterns
+  - '^Filesystem': Header line
+  - 'tmpfs': Temporary filesystems
+  - 'cdrom': CD-ROM mounts
+  - 'loop': Loop devices
+
+Output shows: Filesystem, Size, Used, Available, Use%, Mounted on
+
+
+4.1.7 LOAD AVERAGE
+------------------
+
+    echo "--- LOAD AVERAGE ---"
+    cat /proc/loadavg
+
+Output Format: 0.52 0.58 0.63 2/456 12345
+
+Explanation:
+- First three numbers: 1-min, 5-min, 15-min load averages
+- 2/456: 2 running processes out of 456 total
+- 12345: Last created process ID
+
+Load Average Interpretation:
+- < Number of CPUs: System not overloaded
+- = Number of CPUs: System at capacity
+- > Number of CPUs: System overloaded
+
+
+4.1.8 TOP CPU PROCESSES
+-----------------------
+
+    echo "--- TOP 5 CPU PROCESSES ---"
+    ps aux --sort=-%cpu | head -6 | awk '{printf "%-10s %-6s %-6s %s\n", $1, $2, $3, $11}'
+
+Breakdown:
+- ps aux: Show all processes with detailed info
+  a = all users
+  u = user-oriented format
+  x = include processes without controlling terminal
+- --sort=-%cpu: Sort by CPU usage, highest first (- means descending)
+- head -6: Get first 6 lines (1 header + 5 processes)
+- awk '{printf "%-10s %-6s %-6s %s\n", $1, $2, $3, $11}':
+  $1 = USER
+  $2 = PID (Process ID)
+  $3 = CPU%
+  $11 = COMMAND
+  %-10s = left-aligned, 10 characters wide
+
+
+4.1.9 TOP MEMORY PROCESSES
+---------------------------
+
+    echo "--- TOP 5 MEMORY PROCESSES ---"
+    ps aux --sort=-%mem | head -6 | awk '{printf "%-10s %-6s %-6s %s\n", $1, $2, $4, $11}'
+
+Similar to CPU processes, but:
+- --sort=-%mem: Sort by memory usage
+- $4 = MEM% (instead of $3 which is CPU%)
+
+
+4.1.10 NETWORK INTERFACES
+--------------------------
+
+    echo "--- NETWORK INTERFACES ---"
+    ip -br addr show | grep -v 'lo.*UNKNOWN'
+
+Breakdown:
+- ip: Modern network configuration tool
+- -br: Brief output format
+- addr show: Show IP addresses
+- grep -v 'lo.*UNKNOWN': Exclude loopback interface when down
+
+Output Format: INTERFACE STATUS IP/NETMASK
+
+
+4.1.11 DISK I/O STATISTICS
+---------------------------
+
+    if command -v iostat &> /dev/null; then
+        echo "--- DISK I/O ---"
+        iostat -x 1 2 | tail -n +4
+    fi
+
+Breakdown:
+- command -v iostat: Check if iostat command exists
+- &> /dev/null: Discard output and errors
+- iostat -x 1 2: Extended stats, 1-second interval, 2 iterations
+- tail -n +4: Skip first 3 lines (headers)
+
+This section is OPTIONAL - only runs if iostat is installed.
+
+
+4.2 main() FUNCTION
+-------------------
+
+Function Purpose: Orchestrates the entire monitoring process
+
+Flow:
+    1. Print script header with timestamp
+    2. Gather local system metrics
+    3. Check for remote hosts file
+    4. If found, read and process each remote host
+    5. Display completion message
+
+
+4.2.1 HEADER DISPLAY
+---------------------
+
+    echo -e "${YELLOW}"
+    echo "╔════════════════════════════════════════════════════════════════╗"
+    echo "║         System Performance Monitoring Script                  ║"
+    echo "║         $(date '+%Y-%m-%d %H:%M:%S')                          ║"
+    echo "╚════════════════════════════════════════════════════════════════╝"
+    echo -e "${NC}"
+
+Purpose: Visual header with box-drawing characters
+- echo -e: Enable interpretation of backslash escapes (for colors)
+- ${YELLOW}: Yellow color code
+- ${NC}: Reset color
+
+
+4.2.2 LOCAL METRICS GATHERING
+------------------------------
+
+    echo -e "${YELLOW}[INFO] Gathering local system metrics...${NC}"
+    gather_metrics "localhost" "false"
+
+- Calls gather_metrics function
+- Parameter 1: "localhost" (hostname)
+- Parameter 2: "false" (not remote, execute locally)
+
+
+4.2.3 REMOTE HOSTS FILE CHECK
+------------------------------
+
+    if [ -f "$HOSTS_FILE" ]; then
+
+- [ -f "$HOSTS_FILE" ]: Test if file exists and is a regular file
+- Returns true if remote_hosts.txt exists
+
+
+4.2.4 READING REMOTE HOSTS
+---------------------------
+
+    while IFS= read -r host || [ -n "$host" ]; do
+        [[ -z "$host" || "$host" =~ ^[[:space:]]*# ]] && continue
+        ...
+    done < "$HOSTS_FILE"
+
+Breakdown:
+
+Line 1: while IFS= read -r host || [ -n "$host" ]; do
+- IFS=: Prevents leading/trailing whitespace trimming
+- read -r: Read line without interpreting backslashes
+- || [ -n "$host" ]: Also process last line if no trailing newline
+
+Line 2: [[ -z "$host" || "$host" =~ ^[[:space:]]*# ]] && continue
+- -z "$host": True if host is empty
+- =~ ^[[:space:]]*#: Regex match for lines starting with # (comments)
+- && continue: Skip this iteration if either condition is true
+
+Line 3: done < "$HOSTS_FILE"
+- Redirect file content into the while loop
+
+
+4.2.5 REMOTE CONNECTION ATTEMPT
+--------------------------------
+
+    if gather_metrics "$host" "true" 2>&1; then
+        echo -e "${GREEN}[SUCCESS] Metrics gathered from $host${NC}"
+    else
+        echo -e "${RED}[ERROR] Failed to gather metrics from $host${NC}"
+    fi
+
+Breakdown:
+- gather_metrics "$host" "true": Call function for remote host
+- 2>&1: Redirect stderr to stdout (capture all output)
+- if...then...else: Check exit status
+- Exit status 0 (success) or non-zero (failure) determines which message prints
+
+================================================================================
+5. MAIN EXECUTION FLOW
+================================================================================
+
+Step-by-Step Execution:
+
+    START
+      |
+      v
+    [Initialize Color Variables]
+      |
+      v
+    [Define gather_metrics() Function]
+      |
+      v
+    [Define main() Function]
+      |
+      v
+    [Execute: main "$@"]
+      |
+      v
+    [Display Header]
+      |
+      v
+    [Gather Local Metrics]
+      |
+      v
+    [Check for remote_hosts.txt]
+      |
+      +-- No --> [Display Info Message] --> [END]
+      |
+      +-- Yes --> [Read Each Host]
+                    |
+                    v
+                  [Skip Comments/Empty Lines]
+                    |
+                    v
+                  [Connect via SSH]
+                    |
+                    +-- Success --> [Gather Remote Metrics]
+                    |
+                    +-- Failure --> [Display Error]
+                    |
+                    v
+                  [Next Host or END]
+
+================================================================================
+6. METRICS COLLECTED
+================================================================================
+
+6.1 SYSTEM INFORMATION
+----------------------
+- Hostname
+- Timestamp
+- System uptime
+- Number of logged-in users
+
+6.2 CPU METRICS
+---------------
+- CPU model/brand
+- Number of cores
+- Current CPU usage percentage
+- Top 5 CPU-consuming processes
+
+6.3 MEMORY METRICS
+------------------
+- Total memory
+- Used memory
+- Free memory
+- Available memory
+- Memory usage percentage
+- Swap usage
+- Top 5 memory-consuming processes
+
+6.4 DISK METRICS
+----------------
+- Filesystem mount points
+- Total disk space
+- Used disk space
+- Available disk space
+- Usage percentage per filesystem
+- Optional: Disk I/O statistics (read/write rates)
+
+6.5 SYSTEM LOAD
+---------------
+- 1-minute load average
+- 5-minute load average
+- 15-minute load average
+- Running vs total processes
+
+6.6 NETWORK INFORMATION
+-----------------------
+- Network interface names
+- Interface status (UP/DOWN)
+- Assigned IP addresses
+
+================================================================================
+7. USAGE EXAMPLES
+================================================================================
+
+7.1 BASIC LOCAL MONITORING
+---------------------------
+Command:
+    ./system_performance.sh
+
+Output:
+    Displays performance metrics for the local system only
+
+
+7.2 LOCAL + REMOTE MONITORING
+------------------------------
+Setup:
+    1. Edit remote_hosts.txt:
+       user@server1.example.com
+       admin@192.168.1.100
+
+    2. Ensure SSH key authentication is configured
+
+Command:
+    ./system_performance.sh
+
+Output:
+    Displays metrics for local system and all listed remote systems
+
+
+7.3 SAVE OUTPUT TO FILE
+-----------------------
+Command:
+    ./system_performance.sh > report_$(date +%Y%m%d_%H%M%S).txt
+
+Result:
+    Creates a timestamped file like: report_20260117_143045.txt
+
+
+7.4 MONITOR SPECIFIC HOST ONLY
+-------------------------------
+You can modify the script or create a wrapper:
+
+    #!/bin/bash
+    # Create temporary single-host file
+    echo "user@target-server.com" > /tmp/single_host.txt
+
+    # Modify HOSTS_FILE in script or use sed
+    sed 's|$HOME/remote_hosts.txt|/tmp/single_host.txt|' system_performance.sh | bash
+
+
+7.5 SCHEDULED MONITORING (CRON)
+--------------------------------
+Add to crontab (crontab -e):
+
+    # Run every hour and save to log
+    0 * * * * /home/anil/system_performance.sh >> /home/anil/logs/performance.log 2>&1
+
+    # Run every 6 hours with timestamped files
+    0 */6 * * * /home/anil/system_performance.sh > /home/anil/logs/perf_$(date +\%Y\%m\%d_\%H\%M).txt 2>&1
+
+
+7.6 MONITORING WITH EMAIL ALERTS
+---------------------------------
+Create wrapper script:
+
+    #!/bin/bash
+    OUTPUT=$(/home/anil/system_performance.sh)
+
+    # Check for high CPU or memory usage
+    if echo "$OUTPUT" | grep -E "CPU Usage: [89][0-9]|CPU Usage: 100"; then
+        echo "$OUTPUT" | mail -s "High CPU Alert" admin@example.com
+    fi
+
+================================================================================
+8. TROUBLESHOOTING
+================================================================================
+
+8.1 PERMISSION DENIED
+---------------------
+Error: bash: ./system_performance.sh: Permission denied
+
+Solution:
+    chmod +x system_performance.sh
+
+
+8.2 SSH CONNECTION FAILED
+--------------------------
+Error: [ERROR] Failed to gather metrics from hostname
+
+Causes & Solutions:
+1. SSH key not configured
+   Solution: ssh-keygen, then ssh-copy-id user@hostname
+
+2. Firewall blocking connection
+   Solution: Check firewall rules, open port 22
+
+3. Wrong username or hostname
+   Solution: Verify entry in remote_hosts.txt
+
+4. Host is down
+   Solution: Ping the host, check network connectivity
+
+
+8.3 COMMAND NOT FOUND
+----------------------
+Error: command not found: iostat, nproc, etc.
+
+Solution:
+    Ubuntu/Debian: sudo apt install sysstat
+    RHEL/CentOS: sudo yum install sysstat
+
+The script will skip optional commands (like iostat) gracefully
+
+
+8.4 NO OUTPUT FROM REMOTE HOST
+-------------------------------
+Problem: Connection succeeds but no metrics displayed
+
+Causes & Solutions:
+1. Incompatible shell on remote system
+   Solution: Ensure bash is available on remote system
+
+2. Commands not in PATH
+   Solution: Use full paths (/usr/bin/top, /usr/bin/free, etc.)
+
+3. Permission issues on remote system
+   Solution: Ensure user has read access to /proc filesystem
+
+
+8.5 COLOR CODES NOT WORKING
+----------------------------
+Problem: See literal escape sequences like ^[[0;31m
+
+Solution:
+    Use a terminal that supports ANSI colors
+    Or modify script to remove color variables
+
+
+8.6 REMOTE_HOSTS.TXT NOT FOUND
+-------------------------------
+Message: [INFO] No remote hosts file found
+
+Solution:
+    This is normal if you only want local monitoring
+    Create ~/remote_hosts.txt to enable remote monitoring
+
+
+8.7 TIMEOUT ERRORS
+------------------
+Error: Connection timed out after 10 seconds
+
+Solutions:
+1. Increase timeout value:
+   Change: -o ConnectTimeout=10
+   To: -o ConnectTimeout=30
+
+2. Check network latency:
+   ping -c 5 hostname
+
+3. Test SSH manually:
+   ssh -v user@hostname
+
+
+8.8 GREP OR AWK ERRORS
+----------------------
+Error: grep: invalid option, awk: syntax error
+
+Cause: Different versions of tools on remote systems
+
+Solution:
+    Test commands on remote system first
+    Modify commands for compatibility
+    Use more portable POSIX-compliant syntax
+
+================================================================================
+
+END OF DOCUMENTATION
+
+For additional help or to report issues, review the script comments or consult
+bash and SSH documentation.
+
+================================================================================

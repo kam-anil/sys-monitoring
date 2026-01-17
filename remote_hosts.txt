@@ -1,0 +1,9 @@
+# Remote Hosts Configuration File
+# Add one hostname or IP per line in the format: user@hostname
+# Lines starting with # are comments and will be ignored
+
+# Examples:
+# user@server1.example.com
+# admin@192.168.1.100
+# root@production-server.com
+
